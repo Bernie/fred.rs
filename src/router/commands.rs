@@ -257,6 +257,9 @@ async fn process_ask(
 ) -> Result<(), Error> {
   command.use_replica = false;
   command.hasher = ClusterHash::Custom(slot);
+  // The slot still belongs to the node that replied ASK: send the command to the node that ASK named, where
+  // ASKING is sent, rather than routing it by slot back to the same node.
+  command.cluster_node = Some(server.clone());
 
   if let Err(e) = command.decr_check_redirections() {
     command.respond_to_caller(Err(e));

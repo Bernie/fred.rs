@@ -1542,6 +1542,9 @@ pub struct Command {
   pub attempts_remaining:     u32,
   /// The number of cluster redirections remaining.
   pub redirections_remaining: u32,
+  /// Whether to follow `MOVED` and `ASK` cluster redirections. When `false` the redirection error is returned to the
+  /// caller instead.
+  pub follow_redirections:    bool,
   /// Whether the command can be pipelined.
   ///
   /// Also used for commands like XREAD that block based on an argument.
@@ -1581,6 +1584,7 @@ impl fmt::Debug for Command {
       .field("command", &self.kind.to_str_debug())
       .field("attempts_remaining", &self.attempts_remaining)
       .field("redirections_remaining", &self.redirections_remaining)
+      .field("follow_redirections", &self.follow_redirections)
       .field("can_pipeline", &self.can_pipeline)
       .field("write_attempts", &self.write_attempts)
       .field("timeout_dur", &self.timeout_dur)
@@ -1619,6 +1623,7 @@ impl From<(CommandKind, Vec<Value>)> for Command {
       hasher: ClusterHash::default(),
       attempts_remaining: 0,
       redirections_remaining: 0,
+      follow_redirections: true,
       can_pipeline: true,
       transaction_id: None,
       use_replica: false,
@@ -1649,6 +1654,7 @@ impl From<(CommandKind, Vec<Value>, ResponseSender)> for Command {
       hasher: ClusterHash::default(),
       attempts_remaining: 0,
       redirections_remaining: 0,
+      follow_redirections: true,
       can_pipeline: true,
       transaction_id: None,
       use_replica: false,
@@ -1679,6 +1685,7 @@ impl From<(CommandKind, Vec<Value>, ResponseKind)> for Command {
       hasher: ClusterHash::default(),
       attempts_remaining: 0,
       redirections_remaining: 0,
+      follow_redirections: true,
       can_pipeline: true,
       transaction_id: None,
       use_replica: false,
@@ -1710,6 +1717,7 @@ impl Command {
       hasher: ClusterHash::default(),
       attempts_remaining: 1,
       redirections_remaining: 1,
+      follow_redirections: true,
       can_pipeline: true,
       transaction_id: None,
       use_replica: false,
@@ -1739,6 +1747,7 @@ impl Command {
       response:                                   ResponseKind::Respond(None),
       attempts_remaining:                         1,
       redirections_remaining:                     1,
+      follow_redirections:                        true,
       can_pipeline:                               true,
       transaction_id:                             None,
       use_replica:                                false,
@@ -1859,6 +1868,7 @@ impl Command {
       transaction_id: self.transaction_id,
       attempts_remaining: self.attempts_remaining,
       redirections_remaining: self.redirections_remaining,
+      follow_redirections: self.follow_redirections,
       timeout_dur: self.timeout_dur,
       can_pipeline: self.can_pipeline,
       cluster_node: self.cluster_node.clone(),

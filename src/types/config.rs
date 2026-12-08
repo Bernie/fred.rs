@@ -1357,6 +1357,8 @@ pub struct Options {
   /// Set the max number of write attempts for a command.
   pub max_attempts:     Option<u32>,
   /// Set the max number of cluster redirections to follow for a command.
+  ///
+  /// `Some(0)` disables redirections: a `MOVED` or `ASK` error is returned to the caller instead of being followed.
   pub max_redirections: Option<u32>,
   /// Set the timeout duration for a command.
   ///
@@ -1423,7 +1425,11 @@ impl Options {
   pub(crate) fn from_command(cmd: &Command) -> Self {
     Options {
       max_attempts:                           Some(cmd.attempts_remaining),
-      max_redirections:                       Some(cmd.redirections_remaining),
+      max_redirections:                       if cmd.follow_redirections {
+        Some(cmd.redirections_remaining)
+      } else {
+        Some(0)
+      },
       timeout:                                cmd.timeout_dur,
       cluster_node:                           cmd.cluster_node.clone(),
       cluster_hash:                           Some(cmd.hasher.clone()),
@@ -1448,7 +1454,11 @@ impl Options {
       command.attempts_remaining = attempts;
     }
     if let Some(redirections) = self.max_redirections {
-      command.redirections_remaining = redirections;
+      if redirections == 0 {
+        command.follow_redirections = false;
+      } else {
+        command.redirections_remaining = redirections;
+      }
     }
     if let Some(ref cluster_hash) = self.cluster_hash {
       command.hasher = cluster_hash.clone();

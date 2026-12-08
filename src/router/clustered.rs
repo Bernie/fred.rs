@@ -319,7 +319,7 @@ pub fn process_response_frame(
   #[cfg(feature = "partial-tracing")]
   let _ = command.traces.network.take();
 
-  if frame.is_redirection() {
+  if frame.is_redirection() && command.follow_redirections {
     redirect_command(inner, &conn.server, command, frame);
     return Ok(());
   }
