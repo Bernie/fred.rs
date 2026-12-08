@@ -122,7 +122,8 @@ pub async fn send(
     macro_rules! retry {
       ($err:expr) => {{
         attempted += 1;
-        if attempted > max_attempts {
+        // `max_attempts` counts writes, as for other commands: the first write is attempt 1.
+        if attempted >= max_attempts {
           max_attempts_error(tx, $err);
           return Ok(());
         } else {
