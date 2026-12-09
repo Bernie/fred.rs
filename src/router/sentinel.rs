@@ -299,12 +299,25 @@ async fn update_cached_client_state(
   mut sentinel: ExclusiveConnection,
   transport: ExclusiveConnection,
 ) -> Result<(), Error> {
-  let sentinels = read_sentinels(inner, &mut sentinel).await?;
+  // `SENTINEL sentinels` lists the other sentinels only. Keep the one that answered (first) and the
+  // configured ones too, so that one unreachable or misconfigured peer can't leave the client unable
+  // to reconnect after a failover.
+  let mut sentinels = vec![sentinel.server.clone()];
+  sentinels.extend(read_sentinels(inner, &mut sentinel).await?);
+  if let ServerConfig::Sentinel { ref hosts, .. } = inner.config.server {
+    sentinels.extend(hosts.iter().cloned());
+  }
+  let mut known = Vec::with_capacity(sentinels.len());
+  for server in sentinels {
+    if !known.contains(&server) {
+      known.push(server);
+    }
+  }
   inner
     .server_state
     .write()
     .kind
-    .update_sentinel_nodes(&transport.server, sentinels);
+    .update_sentinel_nodes(&transport.server, known);
   let _ = update_sentinel_backchannel(inner, &transport).await;
 
   *writer = Some(transport.into_pipelined(false));
