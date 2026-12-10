@@ -34,6 +34,11 @@ fn is_ip_address(value: &Str) -> bool {
   IpAddr::from_str(value).is_ok()
 }
 
+/// Whether a `CLUSTER SLOTS` endpoint means "unknown": connect to the node that sent the reply instead.
+fn is_unknown_endpoint(value: &Str) -> bool {
+  value.is_empty() || &**value == "?"
+}
+
 fn check_metadata_hostname(data: &HashMap<Str, Str>) -> Option<&Str> {
   data
     .get(&utils::static_str("hostname"))
@@ -49,8 +54,11 @@ fn check_metadata_hostname(data: &HashMap<Str, Str>) -> Option<&Str> {
 /// 1. If `server[0]` is a hostname then use that.
 /// 2. If `server[0]` is an IP address, then check `server[3]` for a "hostname" metadata field and use that if found.
 ///    Otherwise use the IP address in `server[0]`.
-/// 3. If `server[0]` is null, but `server[3]` has a "hostname" metadata field, then use the metadata field. Otherwise
-///    use `default_host`.
+/// 3. If `server[0]` is null, empty or `?` (an unknown endpoint), but `server[3]` has a "hostname" metadata field, then
+///    use the metadata field. Otherwise use `default_host`.
+///
+/// A node announces an empty endpoint when it doesn't know its own IP address, e.g. a cluster with a single node that no
+/// peer has told its address, and `?` when the preferred endpoint type is `hostname` but it has none.
 ///
 /// The `default_host` is the host that returned the `CLUSTER SLOTS` response.
 ///
@@ -67,27 +75,32 @@ fn parse_cluster_slot_hostname(server: &[Value], default_host: &Str) -> Result<S
   } else {
     HashMap::new()
   };
-  if server[0].is_null() {
-    // option 3
-    Ok(check_metadata_hostname(&metadata).unwrap_or(default_host).clone())
+  let preferred_host = if server[0].is_null() {
+    None
   } else {
-    let preferred_host = match server[0].clone().convert::<Str>() {
-      Ok(host) => host,
+    match server[0].clone().convert::<Str>() {
+      Ok(host) => Some(host),
       Err(_) => {
         return Err(Error::new(
           ErrorKind::Protocol,
           "Invalid CLUSTER SLOTS server block hostname.",
         ))
       },
-    };
-
-    if is_ip_address(&preferred_host) {
-      // option 2
-      Ok(check_metadata_hostname(&metadata).unwrap_or(&preferred_host).clone())
-    } else {
-      // option 1
-      Ok(preferred_host)
     }
+  };
+
+  match preferred_host {
+    Some(preferred_host) if !is_unknown_endpoint(&preferred_host) => {
+      if is_ip_address(&preferred_host) {
+        // option 2
+        Ok(check_metadata_hostname(&metadata).unwrap_or(&preferred_host).clone())
+      } else {
+        // option 1
+        Ok(preferred_host)
+      }
+    },
+    // option 3
+    _ => Ok(check_metadata_hostname(&metadata).unwrap_or(default_host).clone()),
   }
 }
 
@@ -1033,5 +1046,76 @@ mod tests {
       },
     ];
     assert_eq!(actual, expected);
+  }
+
+  fn node_block(endpoint: Value, metadata: Option<Vec<Value>>) -> Vec<Value> {
+    let mut block = vec![
+      endpoint,
+      6380.into(),
+      "2ae1e0fee653d6b84f0baa223f7d4bc71c3acc36".into(),
+    ];
+    if let Some(metadata) = metadata {
+      block.push(Value::Array(metadata));
+    }
+    block
+  }
+
+  #[test]
+  fn should_use_metadata_hostname_for_an_empty_endpoint() {
+    // A single node cluster announcing a hostname, as Valkey replies before any peer told the node its IP address.
+    let block = node_block(
+      "".into(),
+      Some(vec!["hostname".into(), "redis-cluster-node-a".into()]),
+    );
+    let host = parse_cluster_slot_hostname(&block, &Str::from("default-host")).unwrap();
+    assert_eq!(host, "redis-cluster-node-a");
+  }
+
+  #[test]
+  fn should_use_default_host_for_an_empty_endpoint_without_hostname() {
+    let block = node_block("".into(), Some(vec![]));
+    let host = parse_cluster_slot_hostname(&block, &Str::from("default-host")).unwrap();
+    assert_eq!(host, "default-host");
+
+    let block = node_block("".into(), None);
+    let host = parse_cluster_slot_hostname(&block, &Str::from("default-host")).unwrap();
+    assert_eq!(host, "default-host");
+  }
+
+  #[test]
+  fn should_treat_a_question_mark_endpoint_as_unknown() {
+    let block = node_block("?".into(), None);
+    let host = parse_cluster_slot_hostname(&block, &Str::from("default-host")).unwrap();
+    assert_eq!(host, "default-host");
+
+    let block = node_block(
+      "?".into(),
+      Some(vec!["hostname".into(), "redis-cluster-node-a".into()]),
+    );
+    let host = parse_cluster_slot_hostname(&block, &Str::from("default-host")).unwrap();
+    assert_eq!(host, "redis-cluster-node-a");
+  }
+
+  #[test]
+  fn should_use_default_host_for_a_null_endpoint() {
+    let block = node_block(Value::Null, None);
+    let host = parse_cluster_slot_hostname(&block, &Str::from("default-host")).unwrap();
+    assert_eq!(host, "default-host");
+  }
+
+  #[test]
+  fn should_parse_cluster_slots_with_an_empty_endpoint() {
+    let input = Value::Array(vec![Value::Array(vec![
+      0.into(),
+      16383.into(),
+      Value::Array(node_block(
+        "".into(),
+        Some(vec!["hostname".into(), "redis-cluster-node-a".into()]),
+      )),
+    ])]);
+    let ranges = parse_cluster_slots(input, &Str::from("default-host")).unwrap();
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].primary.host, "redis-cluster-node-a");
+    assert_eq!(ranges[0].primary.port, 6380);
   }
 }

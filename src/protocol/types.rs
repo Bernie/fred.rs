@@ -646,6 +646,12 @@ impl DefaultResolver {
   }
 }
 
+/// A resolution failure that names the host and port, since the host may not be one the caller configured (e.g. a
+/// cluster node from `CLUSTER SLOTS`).
+fn resolve_error(host: &str, port: u16, error: std::io::Error) -> Error {
+  Error::new(ErrorKind::IO, format!("Failed to resolve '{}:{}': {}", host, port, error))
+}
+
 /// A trait that can be used to override DNS resolution logic.
 ///
 /// Note: currently this requires [async-trait](https://crates.io/crates/async-trait).
@@ -666,12 +672,15 @@ impl Resolve for DefaultResolver {
     // glommio users should probably use a non-blocking impl such as hickory-dns
     crate::runtime::spawn(async move {
       let addr = format!("{}:{}", host, port);
-      let ips: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
+      let ips: Vec<SocketAddr> = addr
+        .to_socket_addrs()
+        .map_err(|e| resolve_error(&host, port, e))?
+        .collect();
 
       if ips.is_empty() {
         Err(Error::new(
           ErrorKind::IO,
-          format!("Failed to resolve {}:{}", host, port),
+          format!("Failed to resolve '{}:{}': no addresses", host, port),
         ))
       } else {
         trace!("{}: Found {} addresses for {}", client_id, ips.len(), addr);
@@ -701,12 +710,15 @@ impl Resolve for DefaultResolver {
 
     tokio::task::spawn_blocking(move || {
       let addr = format!("{}:{}", host, port);
-      let ips: Vec<SocketAddr> = addr.to_socket_addrs()?.collect();
+      let ips: Vec<SocketAddr> = addr
+        .to_socket_addrs()
+        .map_err(|e| resolve_error(&host, port, e))?
+        .collect();
 
       if ips.is_empty() {
         Err(Error::new(
           ErrorKind::IO,
-          format!("Failed to resolve {}:{}", host, port),
+          format!("Failed to resolve '{}:{}': no addresses", host, port),
         ))
       } else {
         trace!("{}: Found {} addresses for {}", client_id, ips.len(), addr);
